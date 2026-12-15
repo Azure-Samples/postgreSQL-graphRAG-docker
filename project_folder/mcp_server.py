@@ -6,6 +6,7 @@ from typing import Any, Dict, List
 import time
 from mcp.server.fastmcp import FastMCP
 import psycopg2
+from psycopg2 import sql as pgsql
 import json
 import re
 from typing import Optional, Set
@@ -333,15 +334,22 @@ def get_age_schema_details(sample_limit: int = 1) -> dict:
 
 
 def run_cypher(cypher: str) -> List[Dict[str, Any]]:
-    sql = f"""
+    # AGE requires dollar quotes; the delimiter must not occur in the query.
+    delimiter = "$cypher$"
+    while delimiter in cypher:
+        delimiter = f"${delimiter[1:-1]}_$"
+    sql = pgsql.SQL("""
     SELECT *
-    FROM cypher(%s, $$ {cypher} $$)
+    FROM cypher({graph}, {query})
     AS (result agtype);
-    """
+    """).format(
+        graph=pgsql.Literal(AGE_GRAPH_NAME),
+        query=pgsql.SQL(f"{delimiter}{cypher}{delimiter}"),
+    )
     with get_conn() as conn:
         with conn.cursor() as cur:
             _prepare_age(cur)
-            cur.execute(sql, (AGE_GRAPH_NAME,))
+            cur.execute(sql)
             rows = cur.fetchall()
     return [{"result": r[0]} for r in rows]
 
